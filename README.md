@@ -13,7 +13,8 @@ no neri shell needed.
 
 ## What it does
 
-- PNG, JPEG, GIF and WebP (animated too), BMP, ICO, TGA, PNM; the neighbours decode ahead.
+- PNG, JPEG, GIF and WebP (animated too), BMP, ICO, TGA, PNM; the neighbours decode ahead. A photo from a phone opens
+  upright (the EXIF orientation is honoured; the file on disk is not changed).
 - Fit, actual size, zoom to the cursor with sharp pixels, pan; the theme's background, black or
   light, a checkerboard under transparent pictures.
 - Rotate, flip, crop, undo; save over the file or as a new one (through neri-files' dialog when it

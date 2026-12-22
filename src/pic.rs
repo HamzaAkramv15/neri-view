@@ -92,11 +92,16 @@ pub fn load(p: &Path) -> Result<Pic, String> {
             }
         }
     }
-    let mut rd = rd;
+    // AP-1: a photo from a phone is stored sideways with an EXIF tag; it is shown the way the camera meant it. The file on disk is not
+    // touched (saving writes the upright pixels, and the image encoders write no tag, so nothing turns twice)
+    use image::ImageDecoder;
+    let mut dec = rd.into_decoder().map_err(|e| e.to_string())?;
     let mut lim = image::Limits::default();
     lim.max_alloc = Some(1 << 30);
-    rd.limits(lim);
-    let img = rd.decode().map_err(|e| e.to_string())?;
+    dec.set_limits(lim).map_err(|e| e.to_string())?;
+    let orient = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
+    img.apply_orientation(orient);
     Ok(Pic { path: p.into(), frames: vec![(img.to_rgba8(), 0)], bytes, format, edited: false })
 }
 
@@ -153,6 +158,69 @@ pub fn human(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// a JPEG with an EXIF orientation tag (1 = as stored): the tag is written by hand into a fresh JPEG, right after the start marker
+    fn jpeg_with_orientation(w: u32, h: u32, o: u8) -> Vec<u8> {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb([x as u8 * 40, y as u8 * 40, 90])));
+        let mut jpg = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).unwrap();
+        let mut exif: Vec<u8> = vec![0xFF, 0xE1, 0x00, 0x22];
+        exif.extend_from_slice(b"Exif\0\0");
+        exif.extend_from_slice(&[b'I', b'I', 0x2A, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, o, 0, 0, 0, 0, 0, 0, 0]);
+        let mut out = jpg[..2].to_vec();
+        out.extend(exif);
+        out.extend_from_slice(&jpg[2..]);
+        out
+    }
+
+    // AP-1: phone photos open upright; a photo without the tag, or with "as stored", is untouched
+    #[test]
+    fn exif_orientation_turns_the_picture_upright() {
+        let dir = std::env::temp_dir().join(format!("neri-view-exif-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let size = |o: u8| {
+            let p = dir.join(format!("o{o}.jpg"));
+            std::fs::write(&p, jpeg_with_orientation(8, 4, o)).unwrap();
+            let pic = load(&p).unwrap_or_else(|e| panic!("orientation {o}: {e}"));
+            (pic.w(), pic.h())
+        };
+        assert_eq!(size(1), (8, 4), "as stored");
+        assert_eq!(size(3), (8, 4), "upside down keeps the shape");
+        assert_eq!(size(6), (4, 8), "turned a quarter: width and height swap");
+        assert_eq!(size(8), (4, 8), "turned a quarter the other way");
+        // a plain JPEG with no tag at all
+        let plain = dir.join("plain.jpg");
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(8, 4)).save(&plain).unwrap();
+        let pic = load(&plain).unwrap();
+        assert_eq!((pic.w(), pic.h()), (8, 4));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // AP-2: bad input says what is wrong and never crashes: empty, text under a picture's name, a cut-off file, a missing file; a 1x1 picture opens
+    #[test]
+    fn bad_input_is_an_error_not_a_crash() {
+        let dir = std::env::temp_dir().join(format!("neri-view-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        assert!(load(&w("empty.png", b"")).is_err(), "an empty file");
+        assert!(load(&w("text.jpg", b"this is not a picture")).is_err(), "text under a picture's name");
+        let good = jpeg_with_orientation(64, 64, 1);
+        let _ = load(&w("cut.jpg", &good[..good.len() / 2])); // a cut-off file must not panic (a partial picture is allowed)
+        assert!(load(&dir.join("missing.png")).is_err(), "a missing file");
+        let one = dir.join("one.png");
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))).save(&one).unwrap();
+        let pic = load(&one).unwrap();
+        assert_eq!((pic.w(), pic.h()), (1, 1));
+        // a PNG saved under a .jpg name still opens: the content decides
+        let named = dir.join("png-named.jpg");
+        std::fs::copy(&one, &named).unwrap();
+        assert!(load(&named).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     // каждое расширение из EXTS открывается: список и фичи image в Cargo.toml не расходятся
     #[test]
