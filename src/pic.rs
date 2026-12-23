@@ -6,7 +6,7 @@ use image::{AnimationDecoder, RgbaImage};
 use std::path::{Path, PathBuf};
 
 // только то, что умеет декодер (фичи image в Cargo.toml): файл из списка, который не открыть, — хуже его отсутствия
-pub const EXTS: &[&str] = &["png", "jpg", "jpeg", "jpe", "gif", "webp", "bmp", "ico", "tga", "pnm", "pbm", "pgm", "ppm"];
+pub const EXTS: &[&str] = &["png", "jpg", "jpeg", "jpe", "gif", "webp", "bmp", "ico", "tga", "pnm", "pbm", "pgm", "ppm", "tif", "tiff"];
 
 pub fn is_image(p: &Path) -> bool {
     p.extension().map(|e| EXTS.contains(&e.to_string_lossy().to_lowercase().as_str())).unwrap_or(false)

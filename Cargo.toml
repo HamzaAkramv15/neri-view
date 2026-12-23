@@ -17,7 +17,7 @@ wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 calloop-wayland-source = "0.4"
 calloop = "0.14"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tga", "pnm"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tga", "pnm", "tiff"] }
 libc = "0.2"
 
 [workspace]
