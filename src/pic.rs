@@ -27,6 +27,8 @@ pub struct Pic {
     pub bytes: u64,
     pub format: String,
     pub edited: bool,
+    /// EXIF (только чтение; у правок — прежний)
+    pub exif: crate::exif::Exif,
 }
 
 impl Pic {
@@ -57,7 +59,21 @@ fn capped(fr: image::Frames<'_>) -> Result<Vec<image::Frame>, image::ImageError>
     Ok(out)
 }
 
+/// Потолок размера картинки, мегапикселей (AP-4): в памяти она станет 4 байта на точку (RGBA), и ещё столько же
+/// уходит на сам разбор. Больше — отказ с понятным текстом, а не молчаливое «сжатие»: сохранение поверх файла
+/// записало бы уменьшенную копию. Размер читается из заголовка, до выделения памяти.
+pub const MAX_MPX: u64 = 128;
+
+/// заголовок файла говорит, что точек больше потолка (заголовок, который соврал, ловит ещё и max_alloc декодера)
+fn too_big(p: &Path) -> Option<(u32, u32)> {
+    let (w, h) = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
+    (w as u64 * h as u64 > MAX_MPX * 1_000_000).then_some((w, h))
+}
+
 pub fn load(p: &Path) -> Result<Pic, String> {
+    if let Some((w, h)) = too_big(p) {
+        return Err(crate::tf!("картинка слишком большая: {} × {} (предел {} Мп)", "picture too large: {} × {} (limit {} Mpx)", "imagem grande demais: {} × {} (limite {} Mpx)", w, h, MAX_MPX));
+    }
     let bytes = std::fs::metadata(p).map(|m| m.len()).map_err(|e| e.to_string())?;
     let rd = image::ImageReader::open(p).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
     let fmt = rd.format();
@@ -75,7 +91,7 @@ pub fn load(p: &Path) -> Result<Pic, String> {
         if let Ok(dec) = image::codecs::gif::GifDecoder::new(f) {
             if let Ok(fr) = capped(dec.into_frames()) {
                 if !fr.is_empty() {
-                    return Ok(Pic { path: p.into(), frames: anim(fr), bytes, format, edited: false });
+                    return Ok(Pic { path: p.into(), frames: anim(fr), bytes, format, edited: false, exif: Default::default() });
                 }
             }
         }
@@ -86,7 +102,7 @@ pub fn load(p: &Path) -> Result<Pic, String> {
             if dec.has_animation() {
                 if let Ok(fr) = capped(dec.into_frames()) {
                     if !fr.is_empty() {
-                        return Ok(Pic { path: p.into(), frames: anim(fr), bytes, format, edited: false });
+                        return Ok(Pic { path: p.into(), frames: anim(fr), bytes, format, edited: false, exif: Default::default() });
                     }
                 }
             }
@@ -99,10 +115,11 @@ pub fn load(p: &Path) -> Result<Pic, String> {
     let mut lim = image::Limits::default();
     lim.max_alloc = Some(1 << 30);
     dec.set_limits(lim).map_err(|e| e.to_string())?;
+    let exif = dec.exif_metadata().ok().flatten().map(|b| crate::exif::parse(&b)).unwrap_or_default();
     let orient = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = image::DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
     img.apply_orientation(orient);
-    Ok(Pic { path: p.into(), frames: vec![(img.to_rgba8(), 0)], bytes, format, edited: false })
+    Ok(Pic { path: p.into(), frames: vec![(img.to_rgba8(), 0)], bytes, format, edited: false, exif })
 }
 
 /// RGBA → предумноженные ARGB для холста
@@ -239,6 +256,69 @@ mod tests {
             img.save_with_format(&p, fmt).unwrap_or_else(|e| panic!("{ext}: {e}"));
             if let Err(e) = load(&p) { panic!("{ext} does not open: {e}") }
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// PNG-заголовок с нужными размерами и без единой точки данных: чужая «бомба» из нескольких десятков байт
+    fn png_header(w: u32, h: u32) -> Vec<u8> {
+        fn crc(data: &[u8]) -> u32 {
+            let mut c = 0xFFFF_FFFFu32;
+            for &b in data {
+                c ^= b as u32;
+                for _ in 0..8 {
+                    c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                }
+            }
+            !c
+        }
+        let chunk = |kind: &[u8; 4], body: &[u8]| {
+            let mut v = (body.len() as u32).to_be_bytes().to_vec();
+            let mut t = kind.to_vec();
+            t.extend_from_slice(body);
+            v.extend_from_slice(&t);
+            v.extend_from_slice(&crc(&t).to_be_bytes());
+            v
+        };
+        let mut ihdr = w.to_be_bytes().to_vec();
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        out.extend(chunk(b"IHDR", &ihdr));
+        // один пустой IDAT: без него разбор заголовка считает файл оборванным
+        out.extend(chunk(b"IDAT", &[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]));
+        out.extend(chunk(b"IEND", &[]));
+        out
+    }
+
+    // AP-4: a header that promises more than the budget is refused from the header alone: no memory is taken, the text says why
+    #[test]
+    fn a_picture_over_the_size_budget_is_refused_before_decoding() {
+        let dir = std::env::temp_dir().join(format!("neri-view-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = |name: &str, bytes: Vec<u8>| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let huge = w("huge.png", png_header(100_000, 100_000));
+        assert_eq!(too_big(&huge), Some((100_000, 100_000)));
+        let e = load(&huge).err().expect("refused");
+        assert!(e.contains("100000"), "the message names the size: {e}");
+        // ровно на пределе: проходит проверку размера (дальше декодер скажет, что данных нет, но не «слишком большая»)
+        let edge = w("edge.png", png_header(16_000, 8_000));
+        assert_eq!(too_big(&edge), None, "128 Mpx exactly is allowed");
+        let e = load(&edge).err().map(|e| e.to_lowercase()).unwrap_or_default();
+        assert!(!e.contains("too large") && !e.contains("слишком"), "{e}"); // i18n-ok
+        let over = w("over.png", png_header(16_001, 8_000));
+        assert!(too_big(&over).is_some());
+        // 4294967295 x 4294967295 не переполняет подсчёт
+        let max = w("max.png", png_header(u32::MAX, u32::MAX));
+        assert!(load(&max).is_err());
+        // обычная картинка не задета
+        let ok = dir.join("ok.png");
+        image::RgbaImage::new(64, 64).save(&ok).unwrap();
+        assert_eq!(too_big(&ok), None);
+        assert!(load(&ok).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

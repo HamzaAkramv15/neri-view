@@ -48,5 +48,10 @@ const UK: &[(&str, &str)] = &[
     ("transparency", "прозорість"),
     ("trash is not available", "кошик недоступний"),
     ("yes", "так"),
+    ("camera", "камера"),
+    ("taken", "знято"),
+    ("exposure", "зйомка"),
+    ("focal length", "фокус"),
     ("{} frames", "кадрів: {}"),
+    ("picture too large: {} × {} (limit {} Mpx)", "зображення завелике: {} × {} (ліміт {} Мп)"),
 ];

@@ -48,5 +48,10 @@ const PL: &[(&str, &str)] = &[
     ("transparency", "kanał alfa"),
     ("trash is not available", "kosz jest niedostępny"),
     ("yes", "tak"),
+    ("camera", "aparat"),
+    ("taken", "zrobione"),
+    ("exposure", "ekspozycja"),
+    ("focal length", "ogniskowa"),
     ("{} frames", "klatek: {}"),
+    ("picture too large: {} × {} (limit {} Mpx)", "obraz za duży: {} × {} (limit {} Mpx)"),
 ];

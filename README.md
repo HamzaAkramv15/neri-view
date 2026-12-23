@@ -14,12 +14,14 @@ no neri shell needed.
 ## What it does
 
 - PNG, JPEG, GIF and WebP (animated too), BMP, ICO, TGA, PNM, TIFF; the neighbours decode ahead. A photo from a phone opens
-  upright (the EXIF orientation is honoured; the file on disk is not changed).
+  upright (the EXIF orientation is honoured; the file on disk is not changed). A picture over 128 megapixels is
+  refused from its header with a clear message instead of using up the memory.
 - Fit, actual size, zoom to the cursor with sharp pixels, pan; the theme's background, black or
   light, a checkerboard under transparent pictures.
 - Rotate, flip, crop, undo; save over the file or as a new one (through neri-files' dialog when it
   is installed).
-- A slideshow, full screen, file details, copy to the clipboard, to the trash, «set as wallpaper».
+- A slideshow, full screen, file details (with the camera, time taken, exposure and focal length from EXIF when the
+  photo has them; read-only), copy to the clipboard, to the trash, «set as wallpaper».
 
 ## Install
 

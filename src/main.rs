@@ -7,6 +7,7 @@
 mod setup;
 mod app;
 mod i18n;
+mod exif;
 mod pic;
 mod view;
 
@@ -102,7 +103,11 @@ fn shot(args: &[String]) -> i32 {
     for target in ["view", "zoom", "crop", "info"] {
         let mut v = view::V::new(look.clone(), pic::siblings(&f), 0);
         v.idx = v.list.iter().position(|x| x == &f).unwrap_or(0);
-        if let Ok(p) = pic::load(&f) {
+        if let Ok(mut p) = pic::load(&f) {
+            if target == "info" {
+                // самая длинная подпись из тех, что бывают, — чтобы `--fit` проверил ширину
+                p.exif = exif::Exif { camera: "Canon EOS R5 Mark II".into(), taken: "2026.12.09  10:20:30".into(), shot: "1/8000 s · f/22 · ISO 12800".into(), focal: "200 mm".into() };
+            }
             v.cache.insert(f.clone(), std::rc::Rc::new(p));
         }
         v.w = 1000;

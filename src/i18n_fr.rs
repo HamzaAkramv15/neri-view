@@ -48,5 +48,10 @@ const FR: &[(&str, &str)] = &[
     ("transparency", "transparence"),
     ("trash is not available", "la corbeille n'est pas disponible"),
     ("yes", "oui"),
+    ("camera", "appareil"),
+    ("taken", "prise le"),
+    ("exposure", "prise de vue"),
+    ("focal length", "focale"),
     ("{} frames", "{} images"),
+    ("picture too large: {} × {} (limit {} Mpx)", "image trop grande : {} × {} (limite {} Mpx)"),
 ];

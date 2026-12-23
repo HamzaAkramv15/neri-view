@@ -263,7 +263,7 @@ impl V {
     pub fn edit(&mut self, f: impl Fn(&image::RgbaImage) -> image::RgbaImage) {
         let Some(p) = self.pic().cloned() else { return };
         let frames = p.frames.iter().map(|(img, d)| (f(img), *d)).collect();
-        let np = Pic { path: p.path.clone(), frames, bytes: p.bytes, format: p.format.clone(), edited: true };
+        let np = Pic { path: p.path.clone(), frames, bytes: p.bytes, format: p.format.clone(), edited: true, exif: p.exif.clone() };
         self.undo.push(p.clone());
         if self.undo.len() > 4 {
             self.undo.remove(0);
@@ -330,7 +330,7 @@ impl V {
         }
         match pic::save(&p, &p.path) {
             Ok(()) => {
-                let np = Pic { path: p.path.clone(), frames: p.frames.clone(), bytes: std::fs::metadata(&p.path).map(|m| m.len()).unwrap_or(p.bytes), format: p.format.clone(), edited: false };
+                let np = Pic { path: p.path.clone(), frames: p.frames.clone(), bytes: std::fs::metadata(&p.path).map(|m| m.len()).unwrap_or(p.bytes), format: p.format.clone(), edited: false, exif: p.exif.clone() };
                 self.cache.insert(p.path.clone(), Rc::new(np));
                 self.undo.clear();
                 self.toast(crate::i18n::tr("сохранено"));
@@ -806,8 +806,10 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
 fn info(ui: &mut Ui, v: &V, w: i32) {
     let t = ui.t;
     let Some(p) = v.pic() else { return };
-    let iw = 300;
-    let r = R::new(w - iw - 12, 46, iw, 196);
+    let iw = 340;
+    let ex = &p.exif;
+    let extra = [!ex.camera.is_empty(), !ex.taken.is_empty(), !ex.shot.is_empty(), !ex.focal.is_empty()].iter().filter(|b| **b).count() as i32;
+    let r = R::new(w - iw - 12, 46, iw, 196 + 24 * extra);
     ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.96), t.border).shadow(4));
     ui.zone(r, Act::Block, Cur::Default);
     ui.cv.fill(R::new(r.x + 12, r.y + 15, 6, 6), t.red);
@@ -826,7 +828,13 @@ fn info(ui: &mut Ui, v: &V, w: i32) {
         ("изменён", mtime),
         ("папка", dir),
         ("прозрачность", if p.has_alpha() { crate::i18n::tr("есть").to_string() } else { crate::i18n::tr("нет").to_string() }),
+        ("камера", ex.camera.clone()),
+        ("снято", ex.taken.clone()),
+        ("съёмка", ex.shot.clone()),
+        ("фокус", ex.focal.clone()),
     ];
+    // строки EXIF есть не у каждой картинки
+    let rows: Vec<(&str, String)> = rows.into_iter().filter(|(k, v)| !matches!(*k, "камера" | "снято" | "съёмка" | "фокус") || !v.is_empty()).collect();
     let mut y = r.y + 36;
     for (k, val) in rows {
         ui.text_in(PX, R::new(r.x + 14, y, 110, 20), k, t.text_faint);

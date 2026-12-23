@@ -306,7 +306,7 @@ impl App {
                     let tx = self.tx.clone();
                     // копия кадров — нить сохранения не держит Rc
                     let frames = vec![pic.frames[self.v.frame.min(pic.frames.len() - 1)].clone()];
-                    let one = crate::pic::Pic { path: pic.path.clone(), frames, bytes: 0, format: pic.format.clone(), edited: true };
+                    let one = crate::pic::Pic { path: pic.path.clone(), frames, bytes: 0, format: pic.format.clone(), edited: true, exif: pic.exif.clone() };
                     std::thread::spawn(move || {
                         let o = std::process::Command::new("neri-files").args(["--pick", "save", "--name", &name, "--folder"]).arg(&dir).args(["--filter", "PNG|*.png", "--filter", "JPEG|*.jpg;*.jpeg", "--filter", "WebP|*.webp"]).output();
                         let Ok(o) = o else {
