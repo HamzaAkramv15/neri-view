@@ -43,6 +43,7 @@ use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 pub enum Ev {
     Loaded(PathBuf, Result<crate::pic::Pic, String>),
     Skipped(PathBuf),
+    Thumb(PathBuf, Option<image::RgbaImage>),
     Saved(Result<PathBuf, String>),
     /// the screen reader asked to focus (false) or press (true) the control with this index
     A11y(usize, bool),
@@ -63,6 +64,8 @@ pub struct App {
     load_tx: std::sync::mpsc::Sender<PathBuf>,
     /// что сейчас нужно (текущая и соседи): нить не декодирует то, мимо чего уже пролистали
     wanted: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    thumb_tx: std::sync::mpsc::Sender<PathBuf>,
+    thumbs_wanted: std::sync::Arc<std::sync::Mutex<Vec<PathBuf>>>,
     registry: RegistryState,
     seat: SeatState,
     outputs: OutputState,
@@ -143,6 +146,26 @@ pub fn run(mut v: V) {
             }
         });
     }
+    // нить миниатюр для ленты: одна, чтобы не набрать памяти; пролистанные заявки пропускает
+    let (thumb_tx, thumb_rx) = std::sync::mpsc::channel::<PathBuf>();
+    let thumbs_wanted = std::sync::Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+    {
+        let tx = tx.clone();
+        let wanted = thumbs_wanted.clone();
+        std::thread::spawn(move || {
+            while let Ok(first) = thumb_rx.recv() {
+                let mut q = vec![first];
+                while let Ok(p) = thumb_rx.try_recv() {
+                    q.push(p);
+                }
+                for p in q {
+                    let r = if wanted.lock().map(|w| w.contains(&p)).unwrap_or(true) { crate::pic::thumb(&p, crate::strip::TH as u32).ok() } else { None };
+                    let _ = tx.send(Ev::Thumb(p, r));
+                }
+                neri_px::trim_heap();
+            }
+        });
+    }
     let compositor = CompositorState::bind(&globals, &qh).expect("wl_compositor");
     let xdg = XdgShell::bind(&globals, &qh).expect("xdg_shell");
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
@@ -169,6 +192,8 @@ pub fn run(mut v: V) {
         reader: Default::default(),
         load_tx,
         wanted,
+        thumb_tx,
+        thumbs_wanted,
         registry: RegistryState::new(&globals),
         seat: SeatState::new(&globals, &qh),
         outputs: OutputState::new(&globals, &qh),
@@ -247,6 +272,7 @@ impl App {
         match e {
             Ev::Loaded(p, r) => self.v.on_loaded(p, r),
             Ev::Skipped(p) => self.v.on_skipped(p),
+            Ev::Thumb(p, i) => self.v.on_thumb(p, i),
             Ev::A11y(i, press) => {
                 // a press from the screen reader is a click on the control under the centre of that node
                 let act = self.reader.node(i).and_then(|n| neri_px::a11y::zone_for(&self.zones, n)).map(|z| z.act.clone());
@@ -276,6 +302,9 @@ impl App {
         if let Ok(mut w) = self.wanted.lock() {
             *w = self.v.keep();
         }
+        if let Ok(mut w) = self.thumbs_wanted.lock() {
+            *w = self.v.thumbs_wanted();
+        }
         for f in std::mem::take(&mut self.v.fx) {
             match f {
                 Fx::Close => self.quit = true,
@@ -288,6 +317,9 @@ impl App {
                 }
                 Fx::Load(p) => {
                     let _ = self.load_tx.send(p);
+                }
+                Fx::Thumb(p) => {
+                    let _ = self.thumb_tx.send(p);
                 }
                 Fx::Copy(bytes) => {
                     std::thread::spawn(move || {
@@ -469,6 +501,8 @@ impl App {
                 v.want();
             }
             Keysym::space => v.btn("slides"),
+            Keysym::t | Keysym::T if !c => v.btn("strip"),
+            Keysym::k | Keysym::K if !c => v.btn("cmp"),
             Keysym::F11 => v.btn("full"),
             Keysym::Delete => v.btn("trash"),
             Keysym::plus | Keysym::equal | Keysym::KP_Add => v.zoom_at(1.25, cx, cy),
@@ -518,7 +552,7 @@ impl App {
                 self.v.ptr = Some((x, y));
                 self.v.active_at = Instant::now();
                 let z = self.zone_at(x, y);
-                self.v.over_ui = matches!(z.as_ref().map(|z| &z.act), Some(Act::Btn(_) | Act::Block));
+                self.v.over_ui = matches!(z.as_ref().map(|z| &z.act), Some(Act::Btn(_) | Act::Thumb(_) | Act::Block));
                 match &self.drag {
                     Some(Drag::Pan(px, py, cx0, cy0)) => {
                         let k = self.v.z();
@@ -592,8 +626,10 @@ impl App {
                     self.drag = None;
                     if let Some(a) = self.press_act.take() {
                         if self.zone_at(x, y).map(|z| z.act == a).unwrap_or(false) {
-                            if let Act::Btn(b) = a {
-                                self.v.btn(b);
+                            match a {
+                                Act::Btn(b) => self.v.btn(b),
+                                Act::Thumb(i) => self.v.goto(i),
+                                _ => {}
                             }
                         }
                     }

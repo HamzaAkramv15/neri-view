@@ -17,6 +17,8 @@ pub enum Act {
     Block,
     Bg,
     Btn(&'static str),
+    /// миниатюра ленты: номер в списке
+    Thumb(usize),
 }
 
 impl neri_px::ui::Action for Act {
@@ -33,6 +35,8 @@ pub enum Fx {
     Load(PathBuf),
     Copy(Vec<u8>),
     SaveAs(PathBuf, String),
+    /// миниатюра для ленты (нить делает её отдельно от основной картинки)
+    Thumb(PathBuf),
 }
 
 pub struct V {
@@ -68,12 +72,19 @@ pub struct V {
     pub fx: Vec<Fx>,
     pub ptr: Option<(f64, f64)>,
     pub over_ui: bool,
+    /// лента миниатюр внизу
+    pub strip: bool,
+    /// сравнение: текущая и следующая рядом
+    pub cmp: bool,
+    /// уменьшенные копии для сравнения: (путь, ширина, высота, картинка)
+    pub cmp_cache: RefCell<Vec<(PathBuf, i32, i32, Rc<Img>)>>,
+    pub thumbs: crate::strip::Cache<PathBuf, Rc<Img>>,
 }
 
 impl V {
     pub fn new(look: crate::look::Look, list: Vec<PathBuf>, idx: usize) -> V {
         let now = Instant::now();
-        V { look, list, idx, cache: HashMap::new(), pending: vec![], errs: HashMap::new(), frame: 0, frame_at: now, px: RefCell::new(vec![]), small: RefCell::new(None), fit: true, zoom: 1.0, cx: 0.0, cy: 0.0, w: 1100, h: 760, active_at: now, crop: None, cropping: false, undo: vec![], info: false, bg: 0, full: false, slides: None, toast: None, switched: now, born: now, fx: vec![], ptr: None, over_ui: false }
+        V { look, list, idx, cache: HashMap::new(), pending: vec![], errs: HashMap::new(), frame: 0, frame_at: now, px: RefCell::new(vec![]), small: RefCell::new(None), fit: true, zoom: 1.0, cx: 0.0, cy: 0.0, w: 1100, h: 760, active_at: now, crop: None, cropping: false, undo: vec![], info: false, bg: 0, full: false, slides: None, toast: None, switched: now, born: now, fx: vec![], ptr: None, over_ui: false, strip: false, cmp: false, cmp_cache: RefCell::new(vec![]), thumbs: crate::strip::Cache::new(crate::strip::BUDGET) }
     }
 
     pub fn path(&self) -> Option<&PathBuf> {
@@ -109,11 +120,47 @@ impl V {
             return;
         }
         self.cache.retain(|p, pic| keep.contains(p) || pic.edited);
+        self.want_thumbs();
         for p in &keep {
             if !self.cache.contains_key(p) && !self.pending.contains(p) && !self.errs.contains_key(p) {
                 self.pending.push(p.clone());
                 self.fx.push(Fx::Load(p.clone()));
             }
+        }
+    }
+
+    /// какие миниатюры нужны ленте сейчас (пусто, пока она закрыта)
+    pub fn thumbs_wanted(&self) -> Vec<PathBuf> {
+        if !self.strip || self.list.len() < 2 {
+            return vec![];
+        }
+        crate::strip::paths_of(&self.list, &crate::strip::to_prepare(self.idx, self.list.len(), self.w))
+    }
+
+    /// попросить недостающие миниатюры у нити
+    pub fn want_thumbs(&mut self) {
+        let want = self.thumbs_wanted();
+        self.thumbs.forget_pending(&want);
+        for p in want {
+            if self.thumbs.request(&p) {
+                self.fx.push(Fx::Thumb(p));
+            }
+        }
+    }
+
+    pub fn on_thumb(&mut self, p: PathBuf, r: Option<image::RgbaImage>) {
+        let v = r.map(|i| {
+            let img = Rc::new(pic::to_img(&i));
+            let bytes = img.px.len() * 4;
+            (img, bytes)
+        });
+        self.thumbs.done(p, v);
+    }
+
+    /// к картинке с номером i (щелчок по ленте)
+    pub fn goto(&mut self, i: usize) {
+        if i < self.list.len() && i != self.idx {
+            self.go(i as i32 - self.idx as i32);
         }
     }
 
@@ -412,6 +459,14 @@ impl V {
             }
             "trash" => self.trash(),
             "info" => self.info = !self.info,
+            "cmp" => {
+                self.cmp = !self.cmp;
+                self.cmp_cache.borrow_mut().clear();
+            }
+            "strip" => {
+                self.strip = !self.strip;
+                self.want();
+            }
             "slides" => {
                 self.slides = if self.slides.is_some() { None } else { Some(Instant::now()) };
                 self.toast(if self.slides.is_some() { crate::i18n::tr("слайд-шоу: каждые 4 с") } else { crate::i18n::tr("слайд-шоу выключено") });
@@ -524,7 +579,9 @@ pub fn draw(ui: &mut Ui, v: &V, w: i32, h: i32) {
         _ => ui.cv.clear(t.bg.alpha(t.glass.max(0.9))),
     }
     ui.zone(R::new(0, 0, w, h), Act::Bg, Cur::Default);
-    if let (Some(pic), Some((ox, oy, z))) = (v.pic(), v.dst()) {
+    if v.cmp && v.list.len() > 1 {
+        compare(ui, v, w, h);
+    } else if let (Some(pic), Some((ox, oy, z))) = (v.pic(), v.dst()) {
         let (dw, dh) = ((pic.w() as f32 * z).round() as i32, (pic.h() as f32 * z).round() as i32);
         let r = R::new(ox.round() as i32, oy.round() as i32, dw, dh);
         if alpha && v.bg != 1 {
@@ -597,6 +654,9 @@ pub fn draw(ui: &mut Ui, v: &V, w: i32, h: i32) {
     }
     if v.ui_visible() {
         top(ui, v, w);
+        if v.strip && v.list.len() > 1 && !v.cropping {
+            strip(ui, v, w, h);
+        }
         bar(ui, v, w, h);
     }
     if v.info {
@@ -618,6 +678,79 @@ pub fn draw(ui: &mut Ui, v: &V, w: i32, h: i32) {
         ui.cv.dissolve(k, 2);
         ui.anim = true;
     }
+}
+
+/// лента миниатюр над панелью кнопок: окно вокруг текущей, щелчок открывает картинку
+fn strip(ui: &mut Ui, v: &V, w: i32, h: i32) {
+    use crate::strip::{visible, CELL, TH};
+    let t = ui.t;
+    let vis = visible(v.idx, v.list.len(), w);
+    let tw = vis.len() as i32 * CELL + 12;
+    let r = R::new((w - tw) / 2, h - 58 - 8 - (TH + 12), tw, TH + 12);
+    ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.94), t.border).shadow(3));
+    ui.zone(r, Act::Block, Cur::Default);
+    let mut x = r.x + 6;
+    for i in vis {
+        let cell = R::new(x, r.y + 6, CELL, TH);
+        let inner = R::new(cell.x + 4, cell.y, TH, TH);
+        let cur = i == v.idx;
+        ui.cv.fill(inner, t.code_bg);
+        match v.thumbs.get(&v.list[i]) {
+            Some(img) => ui.cv.image(img, inner.x + (TH - img.w) / 2, inner.y + (TH - img.h) / 2, if cur { 1.0 } else { 0.8 }),
+            None => {
+                // ещё делается (или не вышло): пустая клетка; делается — оживляем
+                if v.thumbs.is_pending(&v.list[i]) {
+                    ui.anim = true;
+                }
+            }
+        }
+        ui.cv.outline(inner, if cur { t.ember } else { t.border }, if cur { 2 } else { 1 });
+        ui.zone(cell, Act::Thumb(i), Cur::Pointer);
+        x += CELL;
+    }
+}
+
+/// две картинки рядом: текущая слева, следующая справа, каждая вписана в свою половину
+fn compare(ui: &mut Ui, v: &V, w: i32, h: i32) {
+    let t = ui.t;
+    let n = v.list.len();
+    let ids = [v.idx, (v.idx + 1) % n];
+    let (top_pad, bottom_pad) = (40, 100);
+    let half = w / 2;
+    let mut cache = v.cmp_cache.borrow_mut();
+    cache.retain(|c| ids.iter().any(|&i| v.list[i] == c.0));
+    for (k, &i) in ids.iter().enumerate() {
+        let p = &v.list[i];
+        let area = R::new(k as i32 * half + 8, top_pad, half - 16, h - top_pad - bottom_pad);
+        ui.cv.fill(area, t.code_bg.alpha(0.5));
+        match v.cache.get(p) {
+            Some(pic) => {
+                let (pw, ph) = (pic.w().max(1) as f32, pic.h().max(1) as f32);
+                let s = (area.w as f32 / pw).min(area.h as f32 / ph);
+                // маленькое — целыми кратностями (пиксель-арт), большое — вписано
+                let s = if s >= 1.0 { s.floor().min(8.0) } else { s };
+                let (dw, dh) = (((pw * s).round() as i32).max(1), ((ph * s).round() as i32).max(1));
+                let ok = cache.iter().any(|c| &c.0 == p && c.1 == dw && c.2 == dh);
+                if !ok {
+                    let f = &pic.frames[0].0;
+                    let img = Rc::new(if s >= 1.0 { pic::scaled_nearest(f, dw as u32, dh as u32) } else { pic::scaled(f, dw as u32, dh as u32) });
+                    cache.push((p.clone(), dw, dh, img));
+                }
+                if let Some((_, _, _, img)) = cache.iter().find(|c| &c.0 == p && c.1 == dw && c.2 == dh) {
+                    ui.cv.blit(img, area.x + (area.w - dw) / 2, area.y + (area.h - dh) / 2);
+                }
+                let label = format!("{} · {} × {}", p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), pic.w(), pic.h());
+                let lr = R::new(area.x, area.bottom() + 6, area.w, 20);
+                ui.cv.text_center(ui.f, PX, lr, &label, if k == 0 { t.text } else { t.text_dim });
+            }
+            None => {
+                ui.cv.text_center(ui.f, PX, area, &crate::i18n::tr("открываю"), t.text_faint);
+                ui.anim = true;
+            }
+        }
+        ui.cv.outline(area, if k == 0 { t.ember } else { t.border }, 1);
+    }
+    ui.cv.fill(R::new(half - 1, top_pad, 2, h - top_pad - bottom_pad), t.border);
 }
 
 fn crop_overlay(ui: &mut Ui, v: &V, w: i32, h: i32, ox: f32, oy: f32, z: f32) {
@@ -703,6 +836,8 @@ const BAR: &[(&str, &str)] = &[
     ("folder", "folder"),
     ("trash", "trash"),
     ("|", ""),
+    ("tile", "strip"),
+    ("grid", "cmp"),
     ("about", "info"),
     ("slides", "slides"),
     ("full", "full"),
@@ -727,6 +862,8 @@ fn tip(a: &str) -> &'static str {
         "folder" => "показать в папке · e",
         "trash" => "в корзину · del",
         "info" => "сведения · i",
+        "strip" => "лента · t",
+        "cmp" => "сравнить с соседней · k",
         "slides" => "слайд-шоу · пробел",
         "full" => "во весь экран · f",
         _ => "",
@@ -774,6 +911,8 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
         }
         let sel = match *a {
             "info" => v.info,
+            "strip" => v.strip,
+            "cmp" => v.cmp,
             "slides" => v.slides.is_some(),
             "full" => v.full,
             "fit" => v.fit,
@@ -781,7 +920,7 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
         };
         let on = match *a {
             "save" => edited,
-            "prev" | "next" => v.list.len() > 1,
+            "prev" | "next" | "strip" | "cmp" => v.list.len() > 1,
             _ => v.pic().is_some(),
         };
         let tone = if *a == "save" && edited { Tone::Primary } else { Tone::Ghost };

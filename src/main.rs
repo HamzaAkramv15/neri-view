@@ -9,6 +9,7 @@ mod app;
 mod i18n;
 mod exif;
 mod pic;
+mod strip;
 mod view;
 
 pub use neri_px::{font, gfx, icons, look, paths, theme, ui};
@@ -97,10 +98,19 @@ fn shot(args: &[String]) -> i32 {
     let f = dir.join("pixel-art.png");
     let _ = img.save(&f);
     let _ = img.save(dir.join("second.png"));
+    // ещё несколько для ленты: разные пропорции
+    for (i, (w, h)) in [(80u32, 40u32), (30, 50), (64, 64), (100, 30), (48, 32)].iter().enumerate() {
+        let mut im = image::RgbaImage::new(*w, *h);
+        for (x, y, p) in im.enumerate_pixels_mut() {
+            let c = if (x / 5 + y / 5) % 2 == 0 { t.ember } else { t.surface_hi };
+            *p = image::Rgba([(c.0 >> 16) as u8, (c.0 >> 8) as u8, c.0 as u8, 255]);
+        }
+        let _ = im.save(dir.join(format!("more{i}.png")));
+    }
     let mut fonts = font::Fonts::with(look.font("view"));
     let mut ic = icons::Icons::new("");
     let mut bad = 0;
-    for target in ["view", "zoom", "crop", "info"] {
+    for target in ["view", "zoom", "crop", "info", "strip", "compare"] {
         let mut v = view::V::new(look.clone(), pic::siblings(&f), 0);
         v.idx = v.list.iter().position(|x| x == &f).unwrap_or(0);
         if let Ok(mut p) = pic::load(&f) {
@@ -121,6 +131,20 @@ fn shot(args: &[String]) -> i32 {
                 v.crop = Some((8.0, 6.0, 40.0, 26.0));
             }
             "info" => v.info = true,
+            "compare" => {
+                v.cmp = true;
+                if let Ok(p) = pic::load(&v.list[(v.idx + 1) % v.list.len()]) {
+                    let k = v.list[(v.idx + 1) % v.list.len()].clone();
+                    v.cache.insert(k, std::rc::Rc::new(p));
+                }
+            }
+            "strip" => {
+                v.strip = true;
+                v.thumbs_wanted().into_iter().for_each(|p| {
+                    let _ = v.thumbs.request(&p);
+                    v.on_thumb(p.clone(), pic::thumb(&p, strip::TH as u32).ok());
+                });
+            }
             _ => {}
         }
         let (w, h) = (v.w, v.h);

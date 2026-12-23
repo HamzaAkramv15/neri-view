@@ -20,6 +20,9 @@ no neri shell needed.
   light, a checkerboard under transparent pictures.
 - Rotate, flip, crop, undo; save over the file or as a new one (through neri-files' dialog when it
   is installed).
+- A filmstrip of the folder's pictures along the bottom (key T or its button): thumbnails are made on one background
+  thread with a 16 MB cache, current picture highlighted, click to open. Compare (key K): the current picture and the
+  next one side by side, arrows move the pair.
 - A slideshow, full screen, file details (with the camera, time taken, exposure and focal length from EXIF when the
   photo has them; read-only), copy to the clipboard, to the trash, «set as wallpaper».
 

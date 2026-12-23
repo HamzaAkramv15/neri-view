@@ -70,6 +70,27 @@ fn too_big(p: &Path) -> Option<(u32, u32)> {
     (w as u64 * h as u64 > MAX_MPX * 1_000_000).then_some((w, h))
 }
 
+/// больше стольких мегапикселей миниатюру не делаем (разбор такой картинки занял бы сотни МБ ради значка)
+const THUMB_MAX_MPX: u64 = 40;
+
+/// уменьшенная копия для ленты: не больше side×side, с учётом ориентации EXIF
+pub fn thumb(p: &Path, side: u32) -> Result<RgbaImage, String> {
+    use image::ImageDecoder;
+    let rd = image::ImageReader::open(p).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    let mut dec = rd.into_decoder().map_err(|e| e.to_string())?;
+    let (w, h) = dec.dimensions();
+    if w as u64 * h as u64 > THUMB_MAX_MPX * 1_000_000 {
+        return Err(crate::i18n::tr("слишком большая").to_string());
+    }
+    let mut lim = image::Limits::default();
+    lim.max_alloc = Some(512 << 20);
+    dec.set_limits(lim).map_err(|e| e.to_string())?;
+    let orient = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec).map_err(|e| e.to_string())?;
+    img.apply_orientation(orient);
+    Ok(img.thumbnail(side, side).to_rgba8())
+}
+
 pub fn load(p: &Path) -> Result<Pic, String> {
     if let Some((w, h)) = too_big(p) {
         return Err(crate::tf!("картинка слишком большая: {} × {} (предел {} Мп)", "picture too large: {} × {} (limit {} Mpx)", "imagem grande demais: {} × {} (limite {} Mpx)", w, h, MAX_MPX));
@@ -125,6 +146,11 @@ pub fn load(p: &Path) -> Result<Pic, String> {
 /// RGBA → предумноженные ARGB для холста
 pub fn to_img(r: &RgbaImage) -> Img {
     crate::icons::from_rgba(r)
+}
+
+/// то же без сглаживания: пиксель-арт остаётся чётким
+pub fn scaled_nearest(r: &RgbaImage, w: u32, h: u32) -> Img {
+    to_img(&image::imageops::resize(r, w.max(1), h.max(1), image::imageops::FilterType::Nearest))
 }
 
 /// уменьшенная копия (сглаженная) — когда картинка больше окна
@@ -319,6 +345,33 @@ mod tests {
         image::RgbaImage::new(64, 64).save(&ok).unwrap();
         assert_eq!(too_big(&ok), None);
         assert!(load(&ok).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // лента: миниатюра вписана в квадрат, пропорции целы, ориентация учтена; битое — ошибка, а не паника
+    #[test]
+    fn a_thumbnail_fits_the_box_keeps_proportions_and_honours_orientation() {
+        let dir = std::env::temp_dir().join(format!("neri-view-thumb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wide = dir.join("wide.png");
+        image::RgbaImage::new(400, 200).save(&wide).unwrap();
+        let t = thumb(&wide, 64).unwrap();
+        assert_eq!((t.width(), t.height()), (64, 32));
+        let tiny = dir.join("tiny.png");
+        image::RgbaImage::new(8, 4).save(&tiny).unwrap();
+        let t = thumb(&tiny, 64).unwrap();
+        assert!(t.width() <= 64 && t.height() <= 64);
+        let rot = dir.join("rot.jpg");
+        std::fs::write(&rot, jpeg_with_orientation(40, 20, 6)).unwrap();
+        let t = thumb(&rot, 64).unwrap();
+        assert!(t.height() > t.width(), "a photo stored sideways is upright in the strip: {}x{}", t.width(), t.height());
+        let bad = dir.join("bad.png");
+        std::fs::write(&bad, b"not a picture").unwrap();
+        assert!(thumb(&bad, 64).is_err());
+        assert!(thumb(&dir.join("missing.png"), 64).is_err());
+        let huge = dir.join("huge.png");
+        std::fs::write(&huge, png_header(20_000, 20_000)).unwrap();
+        assert!(thumb(&huge, 64).is_err(), "a 400 Mpx header is refused before decoding");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
