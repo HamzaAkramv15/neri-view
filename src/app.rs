@@ -238,6 +238,7 @@ pub fn run(mut v: V) {
             if app.v.look.stale() {
                 let font = app.v.look.font("view").to_string();
                 app.v.look = crate::look::Look::load("view");
+                neri_px::motion::set_enabled(app.v.look.motion.enabled);
                 if app.v.look.font("view") != font {
                     app.fonts = Fonts::with(app.v.look.font("view"));
                 }
@@ -371,7 +372,9 @@ impl App {
         let (w, h) = (self.v.w, self.v.h);
         // HiDPI: буфер в физических пикселях, холст логический, увеличение ближайшим соседом
         let (pw, ph) = if self.hidpi.is_none() || self.scale == 1.0 { (w, h) } else { neri_px::gfx::phys(w, h, self.scale) };
-        let up = (pw, ph) != (w, h);
+        // Orbit draws straight into the physical buffer (Canvas::scaled): text in the screen's own resolution, sharp at 1.25, 1.5 and 2
+        let direct = (pw, ph) != (w, h) && neri_px::orbit::on();
+        let up = (pw, ph) != (w, h) && !direct;
         let need = (pw * ph * 4) as usize;
         if self.pool.as_ref().map(|p| p.len() < need).unwrap_or(true) {
             self.pool = SlotPool::new(need * 2, &self.shm).ok();
@@ -385,10 +388,11 @@ impl App {
             scratch.resize((w * h) as usize, 0);
             &mut scratch
         } else {
+            // SAFETY: out_ptr/out_len describe the shm buffer of this frame, which outlives `buf`; nothing else touches it until the commit below.
             unsafe { std::slice::from_raw_parts_mut(out_ptr, out_len) }
         };
         {
-            let mut ui = Ui { cv: Canvas::new(buf, w, h), f: &mut self.fonts, ic: &mut self.icons, t: self.v.look.theme, zones: vec![], ptr: self.v.ptr, down: self.press_act.is_some(), anim: false, blink: true, tr: crate::i18n::tr };
+            let mut ui = Ui { cv: if direct { Canvas::scaled(buf, w, h, self.scale as f32) } else { Canvas::new(buf, w, h) }, f: &mut self.fonts, ic: &mut self.icons, t: self.v.look.theme, zones: vec![], ptr: self.v.ptr, down: self.press_act.is_some(), anim: false, blink: true, tr: crate::i18n::tr };
             self.reader.begin();
             crate::view::draw(&mut ui, &self.v, w, h);
             self.zones = std::mem::take(&mut ui.zones);

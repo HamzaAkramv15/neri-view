@@ -5,6 +5,7 @@
 use crate::gfx::{BoxStyle, Canvas, Img, C, R};
 use crate::pic::{self, Pic};
 use crate::ui::{Cur, Tone};
+use neri_px::orbit;
 use crate::font::PX;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -529,6 +530,37 @@ pub fn spawn(argv: &[String]) {
     let _ = std::process::Command::new("setsid").arg("-f").args(argv).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 
+/// a floating plate over the picture (bars, strip, info, hints): in the Orbit look glass at the dense popup tier, round, with its soft shadow.
+/// False in the other looks: the caller draws its old box
+fn float(ui: &mut Ui, r: R, pill: bool) -> bool {
+    if !orbit::on() {
+        return false;
+    }
+    let k = orbit::tok(ui);
+    let fill = k.glass.popup_solid;
+    let fill = fill.alpha((fill.a() as f32 / 255.0).max(0.9));
+    let rad = if pill { neri_px::tokens::pill(r.h) } else { k.radii.lg.min(r.h / 2) };
+    ui.cv.glass(r, rad, fill, k.border.glass, k.border.highlight, 6);
+    true
+}
+
+/// an icon-only button of the bars
+fn ibtn(ui: &mut Ui, r: R, icon: &str, tone: Tone, sel: bool, on: bool, act: Act) {
+    if orbit::on() {
+        let k = orbit::tok(ui);
+        if tone == Tone::Primary && on {
+            // the highlighted action (save an edited picture): the accent fill
+            ui.cv.rounded(r.inset(1), neri_px::tokens::pill(r.h - 2), k.roles.accent);
+            orbit::glyph(ui, orbit::menu_icon(icon), r, 16, k.on_accent);
+            ui.zone(r, act, Cur::Pointer);
+        } else {
+            orbit::icon_btn(ui, r, icon, sel, on, act);
+        }
+    } else {
+        ui.button(r, "", icon, tone, sel, on, act);
+    }
+}
+
 fn ease(born: Instant, ms: f32, v: &V) -> f32 {
     let d = v.look.dur(ms);
     if d <= 0.0 {
@@ -570,6 +602,10 @@ fn blit_zoom(cv: &mut Canvas, img: &Img, ox: f32, oy: f32, z: f32) {
 }
 
 pub fn draw(ui: &mut Ui, v: &V, w: i32, h: i32) {
+    let open = orbit::frame(&v.look.motion, neri_px::motion::Reveal::Window, neri_px::motion::Group::Window, v.born, true);
+    if orbit::on() {
+        ui.cv.opacity = open.0.alpha;
+    }
     let t = ui.t;
     // фон: тема, шахматка (для прозрачных), чёрный
     let alpha = v.pic().map(|p| p.has_alpha()).unwrap_or(false);
@@ -667,11 +703,25 @@ pub fn draw(ui: &mut Ui, v: &V, w: i32, h: i32) {
         if el < 2600 {
             let tw = ui.w(PX, s).min(w - 60) + 36;
             let r = R::new((w - tw) / 2, h - 110, tw, 32);
-            ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.97), t.red).shadow(3));
-            ui.cv.fill(R::new(r.x + 12, r.cy() - 3, 6, 6), t.red);
+            if float(ui, r, true) {
+                orbit::glyph(ui, "info", R::new(r.x + 10, r.y, 18, r.h), 14, orbit::tok(ui).roles.accent);
+            } else {
+                ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.97), t.red).shadow(3));
+                ui.cv.fill(R::new(r.x + 12, r.cy() - 3, 6, 6), t.red);
+            }
             ui.text_in(PX, R::new(r.x + 26, r.y, r.w - 32, r.h), s, t.text);
             ui.anim = true;
         }
+    }
+    if orbit::on() {
+        // the shared Window reveal: fade in and grow from 0.92 about the centre
+        let (fr, running) = open;
+        ui.cv.opacity = 1.0;
+        if running {
+            ui.anim = true;
+            ui.cv.zoom_about(w as f32 / 2.0, h as f32 / 2.0, fr.scale);
+        }
+        return;
     }
     let k = ease(v.born, 240.0, v);
     if k < 1.0 {
@@ -687,7 +737,9 @@ fn strip(ui: &mut Ui, v: &V, w: i32, h: i32) {
     let vis = visible(v.idx, v.list.len(), w);
     let tw = vis.len() as i32 * CELL + 12;
     let r = R::new((w - tw) / 2, h - 58 - 8 - (TH + 12), tw, TH + 12);
-    ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.94), t.border).shadow(3));
+    if !float(ui, r, false) {
+        ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.94), t.border).shadow(3));
+    }
     ui.zone(r, Act::Block, Cur::Default);
     let mut x = r.x + 6;
     for i in vis {
@@ -704,7 +756,12 @@ fn strip(ui: &mut Ui, v: &V, w: i32, h: i32) {
                 }
             }
         }
-        ui.cv.outline(inner, if cur { t.ember } else { t.border }, if cur { 2 } else { 1 });
+        if orbit::on() {
+            let k = orbit::tok(ui);
+            ui.cv.round_outline(inner.inset(-1), 4, if cur { k.roles.accent } else { k.border.soft });
+        } else {
+            ui.cv.outline(inner, if cur { t.ember } else { t.border }, if cur { 2 } else { 1 });
+        }
         ui.zone(cell, Act::Thumb(i), Cur::Pointer);
         x += CELL;
     }
@@ -722,7 +779,11 @@ fn compare(ui: &mut Ui, v: &V, w: i32, h: i32) {
     for (k, &i) in ids.iter().enumerate() {
         let p = &v.list[i];
         let area = R::new(k as i32 * half + 8, top_pad, half - 16, h - top_pad - bottom_pad);
-        ui.cv.fill(area, t.code_bg.alpha(0.5));
+        if orbit::on() {
+            ui.cv.rounded(area, orbit::tok(ui).radii.md, t.code_bg.alpha(0.5));
+        } else {
+            ui.cv.fill(area, t.code_bg.alpha(0.5));
+        }
         match v.cache.get(p) {
             Some(pic) => {
                 let (pw, ph) = (pic.w().max(1) as f32, pic.h().max(1) as f32);
@@ -748,7 +809,12 @@ fn compare(ui: &mut Ui, v: &V, w: i32, h: i32) {
                 ui.anim = true;
             }
         }
-        ui.cv.outline(area, if k == 0 { t.ember } else { t.border }, 1);
+        if orbit::on() {
+            let o = orbit::tok(ui);
+            ui.cv.round_outline(area, o.radii.md, if k == 0 { o.roles.accent } else { o.border.soft });
+        } else {
+            ui.cv.outline(area, if k == 0 { t.ember } else { t.border }, 1);
+        }
     }
     ui.cv.fill(R::new(half - 1, top_pad, 2, h - top_pad - bottom_pad), t.border);
 }
@@ -786,21 +852,34 @@ fn crop_overlay(ui: &mut Ui, v: &V, w: i32, h: i32, ox: f32, oy: f32, z: f32) {
 
 fn top(ui: &mut Ui, v: &V, w: i32) {
     let t = ui.t;
-    let r = R::new(0, 0, w, 34);
-    ui.cv.fill(r, t.panel.alpha(0.9));
-    ui.cv.fill(R::new(0, r.bottom() - 1, w, 1), t.border);
+    let ob = orbit::on();
+    let r = if ob { R::new(8, 6, w - 16, 36) } else { R::new(0, 0, w, 34) };
+    if !float(ui, r, true) {
+        ui.cv.fill(r, t.panel.alpha(0.9));
+        ui.cv.fill(R::new(0, r.bottom() - 1, w, 1), t.border);
+    }
     ui.zone(r, Act::Block, Cur::Default);
-    ui.cv.icon("image", 10, 10, 2, t.red);
+    let (ox, oy) = if ob { (r.x + 8, r.y + 1) } else { (0, 0) };
+    if ob {
+        orbit::glyph(ui, "image", R::new(ox + 4, r.y, 20, r.h), 16, orbit::tok(ui).roles.accent);
+    } else {
+        ui.cv.icon("image", 10, 10, 2, t.red);
+    }
     let name = v.path().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let edited = v.pic().map(|p| p.edited).unwrap_or(false);
-    let nw = ui.cv.text_in(ui.f, PX, R::new(32, 0, w / 2, 34), &name, t.text);
-    let mut x = 32 + nw + 10;
+    let tx = if ob { ox + 30 } else { 32 };
+    let nw = ui.cv.text_in(ui.f, PX, R::new(tx, oy - 1, w / 2, r.h), &name, t.text);
+    let mut x = tx + nw + 10;
     if edited {
-        ui.cv.fill(R::new(x, 14, 6, 6), t.ember);
+        if ob {
+            ui.cv.rounded(R::new(x, r.cy() - 3, 6, 6), 3, orbit::tok(ui).roles.warning);
+        } else {
+            ui.cv.fill(R::new(x, 14, 6, 6), t.ember);
+        }
         x += 14;
     }
     if v.list.len() > 1 {
-        ui.cv.text_in(ui.f, PX, R::new(x, 0, 120, 34), &format!("{} / {}", v.idx + 1, v.list.len()), t.text_faint);
+        ui.cv.text_in(ui.f, PX, R::new(x, oy - 1, 120, r.h), &format!("{} / {}", v.idx + 1, v.list.len()), t.text_faint);
     }
     let mut s = String::new();
     if let Some(p) = v.pic() {
@@ -809,9 +888,9 @@ fn top(ui: &mut Ui, v: &V, w: i32) {
             s = format!("{} · {}/{}", s, v.frame + 1, p.frames.len());
         }
     }
-    let bs = 26;
-    ui.button(R::new(w - bs - 6, 4, bs, bs), "", "close", Tone::Ghost, false, true, Act::Btn("close"));
-    ui.cv.text_right(ui.f, PX, R::new(0, 0, w - bs - 18, 34), &s, t.text_dim);
+    let bs = if ob { 28 } else { 26 };
+    ibtn(ui, if ob { R::new(r.right() - bs - 4, r.y + (r.h - bs) / 2, bs, bs) } else { R::new(w - bs - 6, 4, bs, bs) }, "close", Tone::Ghost, false, true, Act::Btn("close"));
+    ui.cv.text_right(ui.f, PX, R::new(0, oy - 1, w - bs - if ob { 24 } else { 18 } - if ob { 8 } else { 0 }, r.h), &s, t.text_dim);
 }
 
 const BAR: &[(&str, &str)] = &[
@@ -877,18 +956,27 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
         let labels = [("обрезать", "check", "crop_ok", Tone::Primary), ("отмена", "close", "crop_no", Tone::Plain)];
         let tw: i32 = labels.iter().map(|l| ui.w(PX, l.0) + 50).sum::<i32>() + 24;
         let r = R::new((w - tw) / 2, h - 58, tw, 44);
-        ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.97), t.border.lerp(t.red, 0.5)).shadow(4));
+        if !float(ui, r, true) {
+            ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.97), t.border.lerp(t.red, 0.5)).shadow(4));
+        }
         ui.zone(r, Act::Block, Cur::Default);
         let mut x = r.x + 8;
         for (l, ic, a, tone) in labels {
             let bw = ui.w(PX, l) + 46;
-            ui.button(R::new(x, r.y + 7, bw, 30), l, ic, tone, false, true, Act::Btn(a));
+            if orbit::on() {
+                let kind = if tone == Tone::Primary { orbit::Kind::Primary } else { orbit::Kind::Plain };
+                orbit::button(ui, R::new(x, r.y + 7, bw, 30), l, PX, kind, false, true, 0, Act::Btn(a));
+            } else {
+                ui.button(R::new(x, r.y + 7, bw, 30), l, ic, tone, false, true, Act::Btn(a));
+            }
             x += bw + 8;
         }
         let hint = crate::i18n::tr("тяни по картинке · enter — обрезать · esc — отмена");
         let hw = ui.f.width(PX, hint) + 20;
         let hr = R::new((w - hw) / 2, r.y - 30, hw, 22);
-        ui.cv.pxbox(hr, &BoxStyle::new(t.bg.alpha(0.85), C(0)));
+        if !float(ui, hr, true) {
+            ui.cv.pxbox(hr, &BoxStyle::new(t.bg.alpha(0.85), C(0)));
+        }
         ui.cv.text_center(ui.f, PX, hr, hint, t.text_dim);
         return;
     }
@@ -899,13 +987,15 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
     let n_btn = bar.len() as i32 - n_sep;
     let tw = 12 + n_btn * (bs + 2) + n_sep * 11;
     let r = R::new((w - tw) / 2, h - 58, tw, 44);
-    ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.96), t.border.lerp(t.red, 0.5)).shadow(4));
+    if !float(ui, r, true) {
+        ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.96), t.border.lerp(t.red, 0.5)).shadow(4));
+    }
     ui.zone(r, Act::Block, Cur::Default);
     let edited = v.pic().map(|p| p.edited).unwrap_or(false);
     let mut x = r.x + 6;
     for (icon, a) in bar.iter().copied() {
         if *icon == "|" {
-            ui.cv.fill(R::new(x + 4, r.y + 12, 1, 20), t.border);
+            ui.cv.fill(R::new(x + 4, r.y + 14, 1, 16), if orbit::on() { orbit::tok(ui).border.soft } else { t.border });
             x += 11;
             continue;
         }
@@ -924,7 +1014,7 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
             _ => v.pic().is_some(),
         };
         let tone = if *a == "save" && edited { Tone::Primary } else { Tone::Ghost };
-        ui.button(R::new(x, r.y + 7, bs, bs), "", icon, tone, sel, on, Act::Btn(a));
+        ibtn(ui, R::new(x, r.y + 7, bs, bs), icon, tone, sel, on, Act::Btn(a));
         x += bs + 2;
     }
     // подсказка над кнопкой
@@ -935,7 +1025,9 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
             if !s.is_empty() {
                 let sw = ui.w(PX, s) + 18;
                 let tr = R::new(((px as i32) - sw / 2).clamp(4, w - sw - 4), r.y - 28, sw, 22);
-                ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
+                if !float(ui, tr, true) {
+                    ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
+                }
                 ui.text_center(PX, tr, s, t.text);
             }
         }
@@ -949,10 +1041,14 @@ fn info(ui: &mut Ui, v: &V, w: i32) {
     let ex = &p.exif;
     let extra = [!ex.camera.is_empty(), !ex.taken.is_empty(), !ex.shot.is_empty(), !ex.focal.is_empty()].iter().filter(|b| **b).count() as i32;
     let r = R::new(w - iw - 12, 46, iw, 196 + 24 * extra);
-    ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.96), t.border).shadow(4));
+    if float(ui, r, false) {
+        orbit::glyph(ui, "info", R::new(r.x + 10, r.y + 6, 20, 24), 16, orbit::tok(ui).roles.accent);
+    } else {
+        ui.cv.pxbox(r, &BoxStyle::new(t.panel.alpha(0.96), t.border).shadow(4));
+        ui.cv.fill(R::new(r.x + 12, r.y + 15, 6, 6), t.red);
+    }
     ui.zone(r, Act::Block, Cur::Default);
-    ui.cv.fill(R::new(r.x + 12, r.y + 15, 6, 6), t.red);
-    ui.text_in(PX, R::new(r.x + 24, r.y + 6, r.w - 30, 24), "сведения", t.text);
+    ui.text_in(PX, R::new(r.x + if orbit::on() { 36 } else { 24 }, r.y + 6, r.w - 30, 24), "сведения", t.text);
     let mtime = std::fs::metadata(&p.path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| {
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         let s = d.as_secs() as _;

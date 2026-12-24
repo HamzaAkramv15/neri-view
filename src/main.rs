@@ -37,6 +37,7 @@ fn main() {
     // через 15 с старт позади и окно открыто: код старта — из памяти (neri_px::shed_code)
     neri_px::shed_code_later(15);
     let look = look::Look::load("view");
+    neri_px::motion::set_enabled(look.motion.enabled);
     i18n::set(&look.lang);
     let paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with('-')).map(|a| icons::uri_path(a).unwrap_or_else(|| PathBuf::from(a))).map(|p| if p.is_relative() { std::env::current_dir().unwrap_or_default().join(p) } else { p }).collect();
     // несколько файлов — листаем их; один — его папку; папка — её картинки
@@ -65,17 +66,21 @@ fn shot(args: &[String]) -> i32 {
     let mut out = PathBuf::from("shots");
     let mut lang = String::new();
     let mut mode: Option<bool> = None;
+    let mut scale = 1.0f32;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => out = it.next().map(PathBuf::from).unwrap_or(out),
             "--lang" => lang = it.next().cloned().unwrap_or_default(),
             "--theme" => mode = it.next().map(|m| m == "light"),
+            "--scale" => scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(1.0),
             _ => {}
         }
     }
     let mut look = look::Look::load_mode("view", mode);
     look.animations = false;
+    look.motion = neri_px::motion::Motion::off();
+    neri_px::motion::set_enabled(false);
     if !lang.is_empty() {
         look.lang = lang.clone();
     }
@@ -148,9 +153,10 @@ fn shot(args: &[String]) -> i32 {
             _ => {}
         }
         let (w, h) = (v.w, v.h);
-        let mut buf = vec![0u32; (w * h) as usize];
+        let (pw, ph) = neri_px::gfx::phys(w, h, scale as f64);
+        let mut buf = vec![0u32; (pw * ph) as usize];
         {
-            let mut ui = view::Ui { cv: gfx::Canvas::new(&mut buf, w, h), f: &mut fonts, ic: &mut ic, t: look.theme, zones: vec![], ptr: v.ptr, down: false, anim: false, blink: true, tr: i18n::tr };
+            let mut ui = view::Ui { cv: gfx::Canvas::scaled(&mut buf, w, h, scale), f: &mut fonts, ic: &mut ic, t: look.theme, zones: vec![], ptr: v.ptr, down: false, anim: false, blink: true, tr: i18n::tr };
             view::draw(&mut ui, &v, w, h);
         }
         let mut rgba = Vec::with_capacity(buf.len() * 4);
@@ -158,7 +164,7 @@ fn shot(args: &[String]) -> i32 {
             rgba.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
         }
         let path = out.join(format!("{target}.png"));
-        let _ = image::save_buffer(&path, &rgba, w as u32, h as u32, image::ColorType::Rgba8);
+        let _ = image::save_buffer(&path, &rgba, pw as u32, ph as u32, image::ColorType::Rgba8);
         println!("{}", path.display());
         for p in neri_px::gfx::fit_report() {
             println!("  layout [{target}]: {p}");
