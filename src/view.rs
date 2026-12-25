@@ -551,7 +551,7 @@ fn ibtn(ui: &mut Ui, r: R, icon: &str, tone: Tone, sel: bool, on: bool, act: Act
         if tone == Tone::Primary && on {
             // the highlighted action (save an edited picture): the accent fill
             ui.cv.rounded(r.inset(1), neri_px::tokens::pill(r.h - 2), k.roles.accent);
-            orbit::glyph(ui, orbit::menu_icon(icon), r, 16, k.on_accent);
+            orbit::glyph_fill(ui, orbit::menu_icon(icon), r, 16, k.on_accent);
             ui.zone(r, act, Cur::Pointer);
         } else {
             orbit::icon_btn(ui, r, icon, sel, on, act);
