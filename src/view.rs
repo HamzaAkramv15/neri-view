@@ -1024,7 +1024,9 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
             let s = tip(a);
             if !s.is_empty() {
                 let sw = ui.w(PX, s) + 18;
-                let tr = R::new(((px as i32) - sw / 2).clamp(4, w - sw - 4), r.y - 28, sw, 22);
+                // with the filmstrip open the tip goes above it, not over its thumbnails
+                let up = if v.strip && v.list.len() > 1 && !v.cropping { crate::strip::TH + 12 + 8 } else { 0 };
+                let tr = R::new(((px as i32) - sw / 2).clamp(4, w - sw - 4), r.y - 28 - up, sw, 22);
                 if !float(ui, tr, true) {
                     ui.cv.pxbox(tr, &BoxStyle::new(t.panel, t.red));
                 }
