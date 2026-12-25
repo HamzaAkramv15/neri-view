@@ -45,6 +45,8 @@ pub enum Ev {
     Skipped(PathBuf),
     Thumb(PathBuf, Option<image::RgbaImage>),
     Saved(Result<PathBuf, String>),
+    /// the file dialog answered: the pictures to open
+    Picked(Vec<PathBuf>),
     /// the screen reader asked to focus (false) or press (true) the control with this index
     A11y(usize, bool),
 }
@@ -283,6 +285,15 @@ impl App {
                     self.dirty = true;
                 }
             }
+            Ev::Picked(l) => {
+                if let Some(first) = l.first() {
+                    let list = if l.len() == 1 { crate::pic::siblings(first) } else { l.clone() };
+                    self.v.idx = list.iter().position(|x| x == first).unwrap_or(0);
+                    self.v.list = if list.is_empty() { vec![first.clone()] } else { list };
+                    self.v.reset_view();
+                    self.v.want();
+                }
+            }
             Ev::Saved(r) => match r {
                 Ok(p) => {
                     // сохранили копию: показать её
@@ -331,6 +342,23 @@ impl App {
                             }
                             drop(ch.stdin.take());
                             let _ = ch.wait();
+                        }
+                    });
+                }
+                Fx::Pick => {
+                    let tx = self.tx.clone();
+                    std::thread::spawn(move || {
+                        let o = std::process::Command::new("neri-files").args(["--pick", "open", "--multiple", "--filter", "Images|image/*"]).output();
+                        match o {
+                            Ok(o) => {
+                                let l: Vec<PathBuf> = String::from_utf8_lossy(&o.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect();
+                                if !l.is_empty() {
+                                    let _ = tx.send(Ev::Picked(l));
+                                }
+                            }
+                            Err(_) => {
+                                let _ = tx.send(Ev::Saved(Err("neri-files?".into())));
+                            }
                         }
                     });
                 }
@@ -458,6 +486,28 @@ impl App {
         let (c, s) = (self.mods.ctrl, self.mods.shift);
         let v = &mut self.v;
         v.active_at = Instant::now();
+        // the danger card owns the keyboard while it is open
+        if let Some(cf) = v.confirm.as_mut() {
+            use neri_px::states::{Key, Verdict};
+            let k = match e.keysym {
+                Keysym::Escape => Some(Key::Esc),
+                Keysym::Return | Keysym::KP_Enter => Some(Key::Enter),
+                Keysym::Tab | Keysym::ISO_Left_Tab => Some(Key::Tab),
+                Keysym::Left => Some(Key::Left),
+                Keysym::Right => Some(Key::Right),
+                _ => None,
+            };
+            if let Some(k) = k {
+                match cf.key(k) {
+                    Verdict::Pending => {}
+                    Verdict::Cancel => v.btn("save_no"),
+                    Verdict::Accept => v.btn("save_yes"),
+                }
+            }
+            self.effects();
+            self.dirty = true;
+            return;
+        }
         let (cx, cy) = (v.w as f64 / 2.0, v.h as f64 / 2.0);
         match e.keysym {
             Keysym::Escape => {
@@ -524,6 +574,7 @@ impl App {
                 46 => v.btn("crop"),                     // c
                 31 if c && s => v.btn("saveas"),         // ctrl+shift+s
                 31 if c => v.btn("save"),                // ctrl+s
+                24 if c => v.btn("open"),              // ctrl+o
                 44 if c => v.undo(),                     // ctrl+z
                 33 => v.btn("full"),                     // f
                 23 => v.btn("info"),                     // i

@@ -6,6 +6,7 @@ use crate::gfx::{BoxStyle, Canvas, Img, C, R};
 use crate::pic::{self, Pic};
 use crate::ui::{Cur, Tone};
 use neri_px::orbit;
+use neri_px::states::{self, Ask, Confirm, State};
 use crate::font::PX;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -36,6 +37,8 @@ pub enum Fx {
     Load(PathBuf),
     Copy(Vec<u8>),
     SaveAs(PathBuf, String),
+    /// the file dialog: pick pictures to open
+    Pick,
     /// миниатюра для ленты (нить делает её отдельно от основной картинки)
     Thumb(PathBuf),
 }
@@ -68,6 +71,8 @@ pub struct V {
     pub full: bool,
     pub slides: Option<Instant>,
     pub toast: Option<(String, Instant)>,
+    /// the danger card before a picture is overwritten on disk (None: closed)
+    pub confirm: Option<Confirm>,
     pub switched: Instant,
     pub born: Instant,
     pub fx: Vec<Fx>,
@@ -85,7 +90,7 @@ pub struct V {
 impl V {
     pub fn new(look: crate::look::Look, list: Vec<PathBuf>, idx: usize) -> V {
         let now = Instant::now();
-        V { look, list, idx, cache: HashMap::new(), pending: vec![], errs: HashMap::new(), frame: 0, frame_at: now, px: RefCell::new(vec![]), small: RefCell::new(None), fit: true, zoom: 1.0, cx: 0.0, cy: 0.0, w: 1100, h: 760, active_at: now, crop: None, cropping: false, undo: vec![], info: false, bg: 0, full: false, slides: None, toast: None, switched: now, born: now, fx: vec![], ptr: None, over_ui: false, strip: false, cmp: false, cmp_cache: RefCell::new(vec![]), thumbs: crate::strip::Cache::new(crate::strip::BUDGET) }
+        V { look, list, idx, cache: HashMap::new(), pending: vec![], errs: HashMap::new(), frame: 0, frame_at: now, px: RefCell::new(vec![]), small: RefCell::new(None), fit: true, zoom: 1.0, cx: 0.0, cy: 0.0, w: 1100, h: 760, active_at: now, crop: None, cropping: false, undo: vec![], info: false, bg: 0, full: false, slides: None, toast: None, confirm: None, switched: now, born: now, fx: vec![], ptr: None, over_ui: false, strip: false, cmp: false, cmp_cache: RefCell::new(vec![]), thumbs: crate::strip::Cache::new(crate::strip::BUDGET) }
     }
 
     pub fn path(&self) -> Option<&PathBuf> {
@@ -366,6 +371,14 @@ impl V {
         Some(out)
     }
 
+    /// ctrl+s writes over the original: say so and keep the safe button focused (a picture that is not changed or is an animation falls to `save`, which says why)
+    pub fn ask_save(&mut self) {
+        match self.pic() {
+            Some(p) if p.edited && p.frames.len() == 1 => self.confirm = Some(Confirm::default()),
+            _ => self.save(),
+        }
+    }
+
     pub fn save(&mut self) {
         let Some(p) = self.pic().cloned() else { return };
         if !p.edited {
@@ -443,7 +456,19 @@ impl V {
                     self.toast(crate::i18n::tr("скопировано"));
                 }
             }
-            "save" => self.save(),
+            "save" => self.ask_save(),
+            "save_yes" => {
+                self.confirm = None;
+                self.save();
+            }
+            "save_no" => self.confirm = None,
+            "open" => self.fx.push(Fx::Pick),
+            "retry" => {
+                if let Some(p) = self.path().cloned() {
+                    self.errs.remove(&p);
+                    self.want();
+                }
+            }
             "saveas" => {
                 if let Some(p) = self.path().cloned() {
                     let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -673,20 +698,15 @@ pub fn draw(ui: &mut Ui, v: &V, w: i32, h: i32) {
             crop_overlay(ui, v, w, h, ox, oy, z);
         }
     } else {
-        // загрузка или ошибка
-        let msg = match v.path() {
-            None => crate::i18n::tr("нет картинок").to_string(),
+        // nothing to show: say why and what to do about it
+        let area = R::new(0, 0, w, h);
+        match v.path() {
+            None => states::show(ui, area, State::empty("image", "нет картинок", "в этой папке картинок нет: открой файл или другую папку").action("открыть файл", Act::Btn("open"))),
             Some(p) => match v.errs.get(p) {
-                Some(e) => crate::tf!("не открывается: {}", "cannot open: {}", "não foi possível abrir: {}", e),
-                None => {
-                    ui.anim = true;
-                    let dots = ".".repeat(1 + (v.born.elapsed().as_millis() / 250 % 3) as usize);
-                    format!("{}{dots}", crate::i18n::tr("открываю"))
-                }
+                Some(e) => states::show(ui, area, State::error("не открывается", e).action("повторить", Act::Btn("retry"))),
+                None => states::loading_state(ui, R::new(0, (h / 2 - 130).max(60), w, 260), "открываю…"),
             },
-        };
-        ui.cv.icon("image", w / 2 - 14, h / 2 - 40, 4, t.border.lerp(t.red, 0.4));
-        ui.cv.text_center(ui.f, PX, R::new(0, h / 2 + 4, w, 20), &msg, t.text_faint);
+        }
     }
     if v.ui_visible() {
         top(ui, v, w);
@@ -712,6 +732,12 @@ pub fn draw(ui: &mut Ui, v: &V, w: i32, h: i32) {
             ui.text_in(PX, R::new(r.x + 26, r.y, r.w - 32, r.h), s, t.text);
             ui.anim = true;
         }
+    }
+    if let Some(c) = &v.confirm {
+        let name = v.path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let line = crate::tf!("«{}» будет заменён правкой, прежнюю версию вернуть не получится", "“{}” will be replaced by your edit and the old version cannot be brought back", "“{}” será substituído pela sua edição e a versão antiga não poderá ser recuperada", name);
+        let ask = Ask { icon: "save", title: "заменить файл?", consequence: &line, danger: "заменить", safe: "оставить" };
+        states::confirm_overlay(ui, R::new(0, 0, w, h), &ask, c.focus, Act::Btn("save_yes"), Act::Btn("save_no"));
     }
     if orbit::on() {
         // the shared Window reveal: fade in and grow from 0.92 about the centre
@@ -805,7 +831,7 @@ fn compare(ui: &mut Ui, v: &V, w: i32, h: i32) {
                 ui.cv.text_center(ui.f, PX, lr, &label, if k == 0 { t.text } else { t.text_dim });
             }
             None => {
-                ui.cv.text_center(ui.f, PX, area, &crate::i18n::tr("открываю"), t.text_faint);
+                states::loading_state(ui, area, "открываю…");
                 ui.anim = true;
             }
         }
@@ -1018,7 +1044,7 @@ fn bar(ui: &mut Ui, v: &V, w: i32, h: i32) {
         x += bs + 2;
     }
     // подсказка над кнопкой
-    if let Some((px, py)) = v.ptr {
+    if let Some((px, py)) = v.ptr.filter(|_| v.confirm.is_none()) {
         let hit = ui.zones.iter().rev().find(|z| z.r.contains(px, py)).and_then(|z| if let Act::Btn(a) = &z.act { Some(*a) } else { None });
         if let Some(a) = hit {
             let s = tip(a);

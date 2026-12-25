@@ -54,4 +54,13 @@ const PT_BR: &[(&str, &str)] = &[
     ("transparency", "transparência"),
     ("trash is not available", "a lixeira não está disponível"),
     ("yes", "sim"),
+    ("no pictures here: open a file or another folder", "sem imagens aqui: abra um arquivo ou outra pasta"),
+    ("open a file", "abrir um arquivo"),
+    ("cannot open", "não abre"),
+    ("the picture is damaged or cut off", "a imagem está danificada ou cortada"),
+    ("retry", "tentar de novo"),
+    ("opening…", "abrindo…"),
+    ("replace the file?", "substituir o arquivo?"),
+    ("keep", "manter"),
+    ("replace", "substituir"),
 ];

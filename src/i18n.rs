@@ -160,4 +160,13 @@ const PAIRS: &[(&str, &str)] = &[
     ("прозрачность", "transparency"),
     ("есть", "yes"),
     ("нет", "no"),
+    ("в этой папке картинок нет: открой файл или другую папку", "no pictures here: open a file or another folder"),
+    ("открыть файл", "open a file"),
+    ("не открывается", "cannot open"),
+    ("картинка повреждена или обрезана", "the picture is damaged or cut off"),
+    ("повторить", "retry"),
+    ("открываю…", "opening…"),
+    ("заменить файл?", "replace the file?"),
+    ("оставить", "keep"),
+    ("заменить", "replace"),
 ];

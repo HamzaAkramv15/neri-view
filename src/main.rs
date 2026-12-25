@@ -78,6 +78,7 @@ fn shot(args: &[String]) -> i32 {
         }
     }
     let mut look = look::Look::load_mode("view", mode);
+    std::env::set_var("NERI_FROZEN_NOW", "1");
     look.animations = false;
     look.motion = neri_px::motion::Motion::off();
     neri_px::motion::set_enabled(false);
@@ -115,10 +116,15 @@ fn shot(args: &[String]) -> i32 {
     let mut fonts = font::Fonts::with(look.font("view"));
     let mut ic = icons::Icons::new("");
     let mut bad = 0;
-    for target in ["view", "zoom", "crop", "info", "strip", "compare"] {
-        let mut v = view::V::new(look.clone(), pic::siblings(&f), 0);
+    for target in ["view", "zoom", "crop", "info", "strip", "compare", "empty", "error", "loading", "confirm"] {
+        let list = if target == "empty" { vec![] } else { pic::siblings(&f) };
+        let mut v = view::V::new(look.clone(), list, 0);
         v.idx = v.list.iter().position(|x| x == &f).unwrap_or(0);
-        if let Ok(mut p) = pic::load(&f) {
+        if target == "error" {
+            v.errs.insert(f.clone(), "картинка повреждена или обрезана".into());
+        }
+        if let (false, Ok(mut p)) = (matches!(target, "empty" | "error" | "loading"), pic::load(&f)) {
+            p.edited = target == "confirm";
             if target == "info" {
                 // самая длинная подпись из тех, что бывают, — чтобы `--fit` проверил ширину
                 p.exif = exif::Exif { camera: "Canon EOS R5 Mark II".into(), taken: "2026.12.09  10:20:30".into(), shot: "1/8000 s · f/22 · ISO 12800".into(), focal: "200 mm".into() };
@@ -136,6 +142,9 @@ fn shot(args: &[String]) -> i32 {
                 v.crop = Some((8.0, 6.0, 40.0, 26.0));
             }
             "info" => v.info = true,
+            "confirm" => {
+                v.btn("save");
+            }
             "compare" => {
                 v.cmp = true;
                 if let Ok(p) = pic::load(&v.list[(v.idx + 1) % v.list.len()]) {
