@@ -823,8 +823,8 @@ dependencies = [
 
 [[package]]
 name = "neri-px"
-version = "3.3.2"
-source = "git+https://github.com/HamzaAkramv15/neri?tag=px-v3.3.2#7d27bb19b45beb5aaae497c5cf51d6c99a221513"
+version = "3.3.4"
+source = "git+https://github.com/HamzaAkramv15/neri?tag=px-v3.3.4#385761c37e6f9b327fccab2f7dfcd37852679e2a"
 dependencies = [
  "ab_glyph",
  "accesskit",
