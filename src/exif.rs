@@ -88,9 +88,9 @@ pub fn parse(data: &[u8]) -> Exif {
             _ => {}
         }
     }
-    let mut out = Exif::default();
     // «Canon Canon EOS 5D» — производитель в модели уже есть
-    out.camera = if model.is_empty() || (!make.is_empty() && model.to_lowercase().starts_with(&make.to_lowercase())) { if model.is_empty() { make } else { model } } else if make.is_empty() { model } else { format!("{make} {model}") };
+    let camera = if model.is_empty() || (!make.is_empty() && model.to_lowercase().starts_with(&make.to_lowercase())) { if model.is_empty() { make } else { model } } else if make.is_empty() { model } else { format!("{make} {model}") };
+    let mut out = Exif { camera, ..Exif::default() };
     let mut parts: Vec<String> = vec![];
     if let Some(off) = sub {
         let (mut exp, mut f, mut iso, mut focal) = (None, None, None, None);

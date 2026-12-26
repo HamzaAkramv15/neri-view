@@ -43,6 +43,11 @@ pub enum Fx {
     Thumb(PathBuf),
 }
 
+/// the smoothed small copy: (width, height, source index, picture)
+type Small = (i32, i32, usize, Rc<Img>);
+/// a small copy for the compare view: (path, width, height, picture)
+type CmpCopy = (PathBuf, i32, i32, Rc<Img>);
+
 pub struct V {
     pub look: crate::look::Look,
     pub list: Vec<PathBuf>,
@@ -55,7 +60,7 @@ pub struct V {
     /// предумноженные кадры текущей картинки (по запросу)
     pub px: RefCell<Vec<Option<Rc<Img>>>>,
     /// сглаженная уменьшенная копия: размер → картинка
-    pub small: RefCell<Option<(i32, i32, usize, Rc<Img>)>>,
+    pub small: RefCell<Option<Small>>,
     pub fit: bool,
     pub zoom: f32,
     pub cx: f32,
@@ -83,7 +88,7 @@ pub struct V {
     /// сравнение: текущая и следующая рядом
     pub cmp: bool,
     /// уменьшенные копии для сравнения: (путь, ширина, высота, картинка)
-    pub cmp_cache: RefCell<Vec<(PathBuf, i32, i32, Rc<Img>)>>,
+    pub cmp_cache: RefCell<Vec<CmpCopy>>,
     pub thumbs: crate::strip::Cache<PathBuf, Rc<Img>>,
 }
 

@@ -103,7 +103,7 @@ pub fn load(p: &Path) -> Result<Pic, String> {
     let anim = |frames: Vec<image::Frame>| -> Vec<(RgbaImage, u32)> {
         frames.into_iter().take(600).map(|f| {
             let (n, d) = f.delay().numer_denom_ms();
-            let ms = if d == 0 { 100 } else { (n / d).max(20) };
+            let ms = n.checked_div(d).map_or(100, |q| q.max(20));
             (f.into_buffer(), ms)
         }).collect()
     };
