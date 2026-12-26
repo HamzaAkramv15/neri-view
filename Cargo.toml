@@ -11,7 +11,7 @@ name = "neri-view"
 path = "src/main.rs"
 
 [dependencies]
-neri-px = { git = "https://github.com/HamzaAkramv15/neri", tag = "px-v3.3.4", features = ["tiny5", "a11y"] }
+neri-px = { git = "https://github.com/HamzaAkramv15/neri", tag = "px-v3.3.5", features = ["tiny5", "a11y"] }
 smithay-client-toolkit = "0.20"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
