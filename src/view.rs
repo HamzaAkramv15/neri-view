@@ -798,7 +798,8 @@ fn compare(ui: &mut Ui, v: &V, w: i32, h: i32) {
     let t = ui.t;
     let n = v.list.len();
     let ids = [v.idx, (v.idx + 1) % n];
-    let (top_pad, bottom_pad) = (40, 100);
+    // in Orbit the two cards are rounded plates and must clear the title plate above them (it ends at y 41)
+    let (top_pad, bottom_pad) = (if orbit::on() { 52 } else { 40 }, 100);
     let half = w / 2;
     let mut cache = v.cmp_cache.borrow_mut();
     cache.retain(|c| ids.iter().any(|&i| v.list[i] == c.0));
@@ -842,7 +843,9 @@ fn compare(ui: &mut Ui, v: &V, w: i32, h: i32) {
             ui.cv.outline(area, if k == 0 { t.ember } else { t.border }, 1);
         }
     }
-    ui.cv.fill(R::new(half - 1, top_pad, 2, h - top_pad - bottom_pad), t.border);
+    if !orbit::on() {
+        ui.cv.fill(R::new(half - 1, top_pad, 2, h - top_pad - bottom_pad), t.border);
+    }
 }
 
 fn crop_overlay(ui: &mut Ui, v: &V, w: i32, h: i32, ox: f32, oy: f32, z: f32) {
